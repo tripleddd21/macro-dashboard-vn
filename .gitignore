@@ -1,0 +1,17 @@
+# Môi trường & secrets
+.env
+.venv/
+
+# Data local
+data/
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# IDE
+.vscode/
+.idea/
+.claude/

@@ -1,0 +1,167 @@
+"""Job commentary: sinh nhận định AI tiếng Việt theo framework Dalio quadrant.
+
+Chạy: python -m jobs.commentary
+
+Kiểm soát chi phí: tính input_hash từ snapshot data; nếu hash đã có trong
+bảng commentary thì bỏ qua, KHÔNG gọi Claude API trùng.
+"""
+
+import hashlib
+import json
+import logging
+import sys
+
+from sqlalchemy import Engine, select
+
+from db import get_engine, init_db
+from db.schema import commentary, forecasts, indicators, observations
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("jobs.commentary")
+
+MODEL = "claude-sonnet-4-6"
+DISCLAIMER = "Dự phóng và nhận định chỉ mang tính tham khảo, không phải khuyến nghị đầu tư."
+
+# System prompt cố định, đặt đầu request — cache-friendly theo spec
+SYSTEM_PROMPT = f"""Bạn là chuyên gia phân tích vĩ mô cho nhà đầu tư cá nhân Việt Nam.
+Bạn nhận snapshot JSON gồm giá trị mới nhất của các chỉ số vĩ mô (lãi suất Fed, lạm phát Mỹ YoY,
+lợi suất 10Y Mỹ, DXY, giá vàng, tỷ giá USD/VND, VN-Index) kèm dự phóng 12 tháng.
+
+Nhiệm vụ: viết nhận định tiếng Việt NGẮN GỌN theo framework Ray Dalio growth-inflation quadrant.
+
+Định dạng output BẮT BUỘC:
+- Dòng đầu tiên: `QUADRANT: <tên quadrant>` — một trong: "Tăng trưởng + Lạm phát tăng",
+  "Tăng trưởng + Lạm phát giảm", "Suy giảm + Lạm phát tăng", "Suy giảm + Lạm phát giảm".
+- Sau đó là markdown gồm đúng các mục:
+  ## Nhận định theo nhóm tài sản
+  - **Vàng:** 1-2 câu
+  - **Cổ phiếu:** 1-2 câu
+  - **Tiền gửi:** 1-2 câu
+  ## 3 điểm đáng chú ý tuần này
+  1. ...
+  2. ...
+  3. ...
+- Kết thúc bằng dòng in nghiêng: *{DISCLAIMER}*
+
+Giọng văn: súc tích, dễ hiểu với người không chuyên, không thuật ngữ rườm rà, không khuyến nghị mua/bán cụ thể."""
+
+SNAPSHOT_CODES = ["FEDFUNDS", "CPI_YOY", "DGS10", "DXY", "GOLD", "USDVND", "VNINDEX"]
+
+
+def build_snapshot(engine: Engine) -> dict:
+    """Snapshot đầu vào: giá trị mới nhất + kỳ trước của từng chỉ số, kèm dự phóng 12 tháng."""
+    snapshot: dict = {"indicators": {}, "forecast_12m": {}}
+
+    with engine.connect() as conn:
+        names = dict(conn.execute(select(indicators.c.code, indicators.c.name_vi)).all())
+        for code in SNAPSHOT_CODES:
+            rows = conn.execute(
+                select(observations.c.obs_date, observations.c.value)
+                .where(observations.c.indicator_code == code)
+                .order_by(observations.c.obs_date.desc())
+                .limit(2)
+            ).all()
+            if not rows:
+                continue
+            latest = rows[0]
+            prev = rows[1] if len(rows) > 1 else None
+            snapshot["indicators"][code] = {
+                "name": names.get(code, code),
+                "date": str(latest.obs_date),
+                "value": float(latest.value),
+                "prev_value": float(prev.value) if prev else None,
+            }
+
+        # Dự phóng ~12 tháng tới từ lần chạy forecast mới nhất
+        for code in ("FEDFUNDS", "CPI_YOY", "DGS10"):
+            rows = conn.execute(
+                select(forecasts.c.target_date, forecasts.c.yhat, forecasts.c.run_at)
+                .where(forecasts.c.indicator_code == code)
+                .order_by(forecasts.c.run_at.desc(), forecasts.c.target_date)
+            ).all()
+            if rows:
+                latest_run = rows[0].run_at
+                run_rows = [r for r in rows if r.run_at == latest_run]
+                mid = run_rows[min(11, len(run_rows) - 1)]
+                snapshot["forecast_12m"][code] = {
+                    "target_date": str(mid.target_date),
+                    "yhat": float(mid.yhat),
+                }
+    return snapshot
+
+
+def input_hash(snapshot: dict) -> str:
+    canonical = json.dumps(snapshot, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def hash_exists(engine: Engine, h: str) -> bool:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(commentary.c.id).where(commentary.c.input_hash == h)
+        ).first() is not None
+
+
+def call_claude(snapshot: dict, client=None) -> str:
+    """Gọi Claude API. client truyền vào được để test với stub."""
+    if client is None:
+        from anthropic import Anthropic
+
+        client = Anthropic()  # đọc ANTHROPIC_API_KEY từ env
+    message = client.messages.create(
+        model=MODEL,
+        max_tokens=1500,
+        system=SYSTEM_PROMPT,  # cố định, đặt đầu — cache-friendly
+        messages=[{
+            "role": "user",
+            # Data snapshot đặt cuối theo spec
+            "content": "Snapshot dữ liệu vĩ mô hiện tại:\n```json\n"
+                       + json.dumps(snapshot, ensure_ascii=False, indent=2, default=str)
+                       + "\n```",
+        }],
+    )
+    return message.content[0].text
+
+
+def parse_response(text: str) -> tuple[str | None, str]:
+    """Tách dòng QUADRANT khỏi phần nội dung markdown."""
+    quadrant = None
+    lines = text.strip().splitlines()
+    if lines and lines[0].upper().startswith("QUADRANT:"):
+        quadrant = lines[0].split(":", 1)[1].strip()
+        lines = lines[1:]
+    content = "\n".join(lines).strip()
+    if DISCLAIMER not in content:
+        content += f"\n\n*{DISCLAIMER}*"
+    return quadrant, content
+
+
+def run(engine: Engine | None = None, client=None) -> int:
+    engine = engine or get_engine()
+    init_db(engine)
+
+    snapshot = build_snapshot(engine)
+    if not snapshot["indicators"]:
+        log.error("Chưa có data trong observations — chạy ETL trước")
+        return 1
+
+    h = input_hash(snapshot)
+    if hash_exists(engine, h):
+        log.info("input_hash %s đã có — bỏ qua, không gọi AI", h[:12])
+        return 0
+
+    text = call_claude(snapshot, client=client)
+    quadrant, content = parse_response(text)
+    with engine.begin() as conn:
+        conn.execute(commentary.insert().values(
+            quadrant=quadrant,
+            content_md=content,
+            model=MODEL,
+            input_hash=h,
+        ))
+    log.info("Đã lưu nhận định mới (quadrant=%s, hash=%s)", quadrant, h[:12])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run())

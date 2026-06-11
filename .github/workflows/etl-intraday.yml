@@ -1,0 +1,25 @@
+name: ETL intraday (giá thị trường)
+
+on:
+  schedule:
+    # Mỗi 15 phút, 01:00–21:00 UTC các ngày làm việc — phủ giờ giao dịch VN (02–08 UTC)
+    # và Mỹ/futures. Lưu ý: cron GitHub Actions có thể trễ 5–15 phút.
+    - cron: "*/15 1-21 * * 1-5"
+  workflow_dispatch:
+
+concurrency:
+  group: etl-intraday
+  cancel-in-progress: false
+
+jobs:
+  etl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Chạy ETL intraday
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: uv run python -m jobs.etl --mode intraday

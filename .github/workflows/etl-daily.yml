@@ -1,0 +1,30 @@
+name: ETL daily (FRED) + commentary
+
+on:
+  schedule:
+    # 13:30 UTC hàng ngày — sau giờ FRED cập nhật data (~8:30 sáng ET)
+    - cron: "30 13 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: etl-daily
+  cancel-in-progress: false
+
+jobs:
+  etl-daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Chạy ETL daily (FRED + CPI YoY)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: uv run python -m jobs.etl --mode daily
+      - name: Sinh nhận định AI (tự skip nếu data không đổi — kiểm soát chi phí)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run python -m jobs.commentary
