@@ -10,21 +10,20 @@ from jobs.commentary import run
 
 
 class StubClient:
-    """Giả lập Anthropic client — đếm số lần gọi, không tốn tiền."""
+    """Giả lập Gemini client (google-genai) — đếm số lần gọi, không tốn quota."""
 
     def __init__(self):
         self.calls = 0
-        self.messages = self
+        self.models = self
 
-    def create(self, **kwargs):
+    def generate_content(self, **kwargs):
         self.calls += 1
 
-        class Msg:
-            content = [type("Block", (), {
-                "text": "QUADRANT: Tăng trưởng + Lạm phát giảm\n\n## Nhận định theo nhóm tài sản\n- **Vàng:** ổn định."
-            })()]
+        class Response:
+            text = ("QUADRANT: Tăng trưởng + Lạm phát giảm\n\n"
+                    "## Nhận định theo nhóm tài sản\n- **Vàng:** ổn định.")
 
-        return Msg()
+        return Response()
 
 
 def test_cung_data_chi_goi_ai_mot_lan(engine):

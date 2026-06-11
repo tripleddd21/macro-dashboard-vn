@@ -23,8 +23,8 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: uv run python -m jobs.etl --mode daily
-      - name: Sinh nhận định AI (tự skip nếu data không đổi — kiểm soát chi phí)
+      - name: Sinh nhận định AI (tự skip nếu data không đổi — tiết kiệm quota)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: uv run python -m jobs.commentary

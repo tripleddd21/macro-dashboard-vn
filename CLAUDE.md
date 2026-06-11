@@ -7,7 +7,7 @@ Dashboard theo dõi chỉ số vĩ mô "always fresh" kèm nhận định AI ti�
 - Hiển thị các chỉ số vĩ mô then chốt, luôn cập nhật ngay khi nguồn công bố (không phải tick-by-tick realtime).
 - Giá trị cốt lõi để bán: phần **diễn giải tiếng Việt tự động** theo framework Dalio growth-inflation quadrant, không phải số liệu thô.
 - Module dự báo định vị là **"dự phóng kịch bản kèm vùng bất định"** (fan chart), KHÔNG phải máy tiên tri, KHÔNG phải khuyến nghị đầu tư.
-- Chi phí vận hành mục tiêu: ~$0 hạ tầng (free tier) + vài USD Claude API/tháng.
+- Chi phí vận hành mục tiêu: ~$0 — hạ tầng free tier + AI commentary dùng Gemini API free tier.
 
 ## 2. Tech stack
 
@@ -17,7 +17,7 @@ Dashboard theo dõi chỉ số vĩ mô "always fresh" kèm nhận định AI ti�
 | Scheduler/ETL | GitHub Actions cron | Free, không cần server |
 | Database | Supabase (Postgres) free tier | Fallback dev local: SQLite |
 | Forecast | Prophet (baseline), statsmodels VAR (phase 2) | |
-| AI commentary | Claude API (claude-sonnet-4-6) | Kết quả cache vào DB |
+| AI commentary | Gemini API (gemini-2.5-flash, free tier) | Kết quả cache vào DB |
 | Web app MVP | Streamlit (Streamlit Community Cloud) | Migrate Next.js khi có khách trả tiền |
 | Charting | Plotly (fan chart, line chart) | |
 
@@ -30,7 +30,7 @@ Nguồn data gốc (FRED · yfinance · vnstock)
 Scheduler + ETL (GitHub Actions cron)
         │
         ▼
-Forecast job ◄──► Database (Supabase) ◄──► Claude API (nhận định)
+Forecast job ◄──► Database (Supabase) ◄──► Gemini API (nhận định)
 (Prophet/VAR)           │
                         ▼
                 Web app (Streamlit → Next.js)
@@ -126,7 +126,7 @@ CREATE TABLE commentary (
 ### 6.3 Commentary (`jobs/commentary.py`)
 - Trigger: sau ETL/forecast có data mới đáng kể.
 - Tính `input_hash` từ snapshot data đầu vào; nếu hash đã có trong `commentary` thì bỏ qua (không gọi AI trùng).
-- Gọi Claude API: system prompt cố định (đặt đầu, cache-friendly), data snapshot đặt cuối. Yêu cầu output: regime quadrant hiện tại + nhận định tiếng Việt ngắn gọn cho từng nhóm tài sản (vàng, cổ phiếu, tiền gửi) + 3 điểm đáng chú ý tuần này.
+- Gọi Gemini API: system prompt cố định (system_instruction), data snapshot đặt trong contents. Yêu cầu output: regime quadrant hiện tại + nhận định tiếng Việt ngắn gọn cho từng nhóm tài sản (vàng, cổ phiếu, tiền gửi) + 3 điểm đáng chú ý tuần này.
 - Luôn kèm câu disclaimer trong output.
 
 ## 7. Web app (Streamlit, `app/`)
@@ -160,14 +160,14 @@ Trang duy nhất cho MVP, thứ tự từ trên xuống:
 ### Phase 4 — AI commentary (tuần 4)
 - [ ] Job commentary + hiển thị trên web.
 - [ ] Kiểm tra chi phí: nhận định chỉ sinh khi có data mới (check `input_hash`).
-- Nghiệm thu: nhận định tự cập nhật, chi phí Claude API < $5/tháng.
+- Nghiệm thu: nhận định tự cập nhật, nằm trong quota free tier Gemini (chi phí $0).
 
 ## 9. Biến môi trường
 
 ```
 FRED_API_KEY=        # đăng ký free tại fred.stlouisfed.org
 DATABASE_URL=        # bỏ trống = SQLite local; production = Postgres URI Supabase (pooler, port 6543)
-ANTHROPIC_API_KEY=
+GEMINI_API_KEY=      # lấy free tại aistudio.google.com/apikey
 ```
 
 Ghi chú: dùng một biến `DATABASE_URL` duy nhất (thay cho `SUPABASE_URL`/`SUPABASE_KEY`) để cùng một code SQLAlchemy chạy được cả SQLite local lẫn Supabase Postgres.

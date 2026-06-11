@@ -2,8 +2,9 @@
 
 Chạy: python -m jobs.commentary
 
-Kiểm soát chi phí: tính input_hash từ snapshot data; nếu hash đã có trong
-bảng commentary thì bỏ qua, KHÔNG gọi Claude API trùng.
+Dùng Gemini API free tier (aistudio.google.com) — chi phí $0.
+Kiểm soát quota: tính input_hash từ snapshot data; nếu hash đã có trong
+bảng commentary thì bỏ qua, KHÔNG gọi AI trùng.
 """
 
 import hashlib
@@ -19,7 +20,7 @@ from db.schema import commentary, forecasts, indicators, observations
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("jobs.commentary")
 
-MODEL = "claude-sonnet-4-6"
+MODEL = "gemini-2.5-flash"
 DISCLAIMER = "Dự phóng và nhận định chỉ mang tính tham khảo, không phải khuyến nghị đầu tư."
 
 # System prompt cố định, đặt đầu request — cache-friendly theo spec
@@ -102,25 +103,25 @@ def hash_exists(engine: Engine, h: str) -> bool:
         ).first() is not None
 
 
-def call_claude(snapshot: dict, client=None) -> str:
-    """Gọi Claude API. client truyền vào được để test với stub."""
+def call_ai(snapshot: dict, client=None) -> str:
+    """Gọi Gemini API. client truyền vào được để test với stub."""
     if client is None:
-        from anthropic import Anthropic
+        from google import genai
 
-        client = Anthropic()  # đọc ANTHROPIC_API_KEY từ env
-    message = client.messages.create(
+        client = genai.Client()  # đọc GEMINI_API_KEY từ env
+    from google.genai import types
+
+    response = client.models.generate_content(
         model=MODEL,
-        max_tokens=1500,
-        system=SYSTEM_PROMPT,  # cố định, đặt đầu — cache-friendly
-        messages=[{
-            "role": "user",
-            # Data snapshot đặt cuối theo spec
-            "content": "Snapshot dữ liệu vĩ mô hiện tại:\n```json\n"
-                       + json.dumps(snapshot, ensure_ascii=False, indent=2, default=str)
-                       + "\n```",
-        }],
+        contents="Snapshot dữ liệu vĩ mô hiện tại:\n```json\n"
+                 + json.dumps(snapshot, ensure_ascii=False, indent=2, default=str)
+                 + "\n```",
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,  # cố định, tách khỏi data snapshot
+            max_output_tokens=1500,
+        ),
     )
-    return message.content[0].text
+    return response.text
 
 
 def parse_response(text: str) -> tuple[str | None, str]:
@@ -150,7 +151,7 @@ def run(engine: Engine | None = None, client=None) -> int:
         log.info("input_hash %s đã có — bỏ qua, không gọi AI", h[:12])
         return 0
 
-    text = call_claude(snapshot, client=client)
+    text = call_ai(snapshot, client=client)
     quadrant, content = parse_response(text)
     with engine.begin() as conn:
         conn.execute(commentary.insert().values(
