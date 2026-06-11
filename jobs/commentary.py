@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import sys
+import time
 
 from sqlalchemy import Engine, select
 
@@ -181,7 +182,21 @@ def run(engine: Engine | None = None, client=None) -> int:
         log.info("input_hash %s đã có — bỏ qua, không gọi AI", h[:12])
         return 0
 
-    text = call_ai(snapshot, client=client)
+    # Retry lỗi tạm thời (503 quá tải, mạng). Nếu vẫn fail thì bỏ qua lượt này —
+    # hash chưa được lưu nên lần cron sau sẽ tự sinh lại; dashboard vẫn chạy với
+    # nhận định cũ, không cần đánh fail cả workflow.
+    text = None
+    for attempt in range(1, 4):
+        try:
+            text = call_ai(snapshot, client=client)
+            break
+        except Exception:
+            log.exception("Gọi AI thất bại (lần %d/3)", attempt)
+            if attempt < 3:
+                time.sleep(20 * attempt)
+    if text is None:
+        log.error("Bỏ qua commentary lượt này — sẽ thử lại ở lần chạy sau")
+        return 0
     quadrant, content = parse_response(text)
     with engine.begin() as conn:
         conn.execute(commentary.insert().values(
