@@ -28,23 +28,47 @@ SYSTEM_PROMPT = f"""Bạn là chuyên gia phân tích vĩ mô cho nhà đầu t�
 Bạn nhận snapshot JSON gồm giá trị mới nhất của các chỉ số vĩ mô (lãi suất Fed, lạm phát Mỹ YoY,
 lợi suất 10Y Mỹ, DXY, giá vàng, tỷ giá USD/VND, VN-Index) kèm dự phóng 12 tháng.
 
-Nhiệm vụ: viết nhận định tiếng Việt NGẮN GỌN theo framework Ray Dalio growth-inflation quadrant.
+Nhiệm vụ: viết nhận định tiếng Việt theo framework Ray Dalio growth-inflation quadrant.
 
 Định dạng output BẮT BUỘC:
 - Dòng đầu tiên: `QUADRANT: <tên quadrant>` — một trong: "Tăng trưởng + Lạm phát tăng",
   "Tăng trưởng + Lạm phát giảm", "Suy giảm + Lạm phát tăng", "Suy giảm + Lạm phát giảm".
 - Sau đó là markdown gồm đúng các mục:
+
+  ## Nhận định từng chỉ số
+  Mỗi chỉ số một đoạn 2-4 câu: giá trị hiện tại, thay đổi so với kỳ trước, xu hướng theo
+  dự phóng 12 tháng (nếu có trong snapshot), và ý nghĩa với nhà đầu tư Việt Nam:
+  - **Lãi suất Fed:** ...
+  - **Lạm phát Mỹ (YoY):** ...
+  - **Lợi suất 10Y Mỹ:** ...
+  - **Chỉ số USD (DXY):** ...
+  - **Giá vàng thế giới:** ...
+  - **Tỷ giá USD/VND:** ...
+  - **VN-Index:** ...
+
+  ## Regime hiện tại & dòng tiền
+  Đoạn 4-6 câu: giải thích vì sao data hiện tại rơi vào quadrant đã chọn, và với regime này
+  dòng tiền toàn cầu thường bị HÚT VÀO những loại tài sản nào / RÚT KHỎI những loại nào.
+  Sau đó liệt kê xếp hạng:
+  - **Hưởng lợi:** các nhóm tài sản hưởng lợi trong regime này (ví dụ: cổ phiếu, trái phiếu,
+    vàng, hàng hóa, tiền mặt/tiền gửi, bất động sản) kèm 1 câu lý do mỗi nhóm.
+  - **Bất lợi:** các nhóm chịu áp lực kèm lý do.
+  Liên hệ ngắn với bối cảnh Việt Nam (tỷ giá, dòng vốn ngoại vào chứng khoán VN).
+
   ## Nhận định theo nhóm tài sản
   - **Vàng:** 1-2 câu
   - **Cổ phiếu:** 1-2 câu
   - **Tiền gửi:** 1-2 câu
+
   ## 3 điểm đáng chú ý tuần này
   1. ...
   2. ...
   3. ...
+
 - Kết thúc bằng dòng in nghiêng: *{DISCLAIMER}*
 
-Giọng văn: súc tích, dễ hiểu với người không chuyên, không thuật ngữ rườm rà, không khuyến nghị mua/bán cụ thể."""
+Giọng văn: rõ ràng, dễ hiểu với người không chuyên, không thuật ngữ rườm rà.
+Mô tả dòng tiền theo regime là quy luật lịch sử/khung phân tích, KHÔNG phải khuyến nghị mua/bán cụ thể."""
 
 SNAPSHOT_CODES = ["FEDFUNDS", "CPI_YOY", "DGS10", "DXY", "GOLD", "USDVND", "VNINDEX"]
 
@@ -118,9 +142,15 @@ def call_ai(snapshot: dict, client=None) -> str:
                  + "\n```",
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,  # cố định, tách khỏi data snapshot
-            max_output_tokens=1500,
+            max_output_tokens=4096,  # nhận định dài: từng chỉ số + dòng tiền theo regime
+            # Tắt thinking: token suy nghĩ ăn vào max_output_tokens làm cụt output,
+            # và task viết theo format cố định không cần suy luận sâu
+            thinking_config=types.ThinkingConfig(thinking_budget=0),
         ),
     )
+    candidates = getattr(response, "candidates", None)
+    if candidates and "MAX_TOKENS" in str(candidates[0].finish_reason):
+        log.warning("Output AI bị cắt do chạm max_output_tokens — cân nhắc tăng giới hạn")
     return response.text
 
 

@@ -126,7 +126,7 @@ CREATE TABLE commentary (
 ### 6.3 Commentary (`jobs/commentary.py`)
 - Trigger: sau ETL/forecast có data mới đáng kể.
 - Tính `input_hash` từ snapshot data đầu vào; nếu hash đã có trong `commentary` thì bỏ qua (không gọi AI trùng).
-- Gọi Gemini API: system prompt cố định (system_instruction), data snapshot đặt trong contents. Yêu cầu output: regime quadrant hiện tại + nhận định tiếng Việt ngắn gọn cho từng nhóm tài sản (vàng, cổ phiếu, tiền gửi) + 3 điểm đáng chú ý tuần này.
+- Gọi Gemini API: system prompt cố định (system_instruction), data snapshot đặt trong contents. Yêu cầu output: regime quadrant hiện tại + nhận định chi tiết từng chỉ số (2-4 câu/chỉ số) + phân tích dòng tiền theo regime (nhóm tài sản hưởng lợi/bất lợi, liên hệ Việt Nam) + nhận định ngắn theo nhóm tài sản (vàng, cổ phiếu, tiền gửi) + 3 điểm đáng chú ý tuần này.
 - Luôn kèm câu disclaimer trong output.
 
 ## 7. Web app (Streamlit, `app/`)
